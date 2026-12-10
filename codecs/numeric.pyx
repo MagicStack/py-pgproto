@@ -90,7 +90,8 @@ cdef numeric_encode_binary(CodecContext settings, WriteBuffer buf, obj):
         else:
             weight = -((-dweight - 1) // DEC_DIGITS + 1)
 
-        if weight > 2 ** 16 - 1:
+        # The weight is sent as a signed 16-bit integer.
+        if weight > 0x7FFF:
             raise ValueError(
                     'cannot encode Decimal value into numeric: '
                     'exponent is too large')

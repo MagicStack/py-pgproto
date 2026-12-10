@@ -390,24 +390,39 @@ cdef interval_decode(CodecContext settings, FRBuffer *buf):
     cdef:
         int32_t days
         int32_t months
-        int32_t years
-        int64_t seconds = 0
-        int32_t microseconds = 0
+        int64_t years
+        int64_t total_days
+        int64_t microseconds
 
-    _decode_time(buf, &seconds, &microseconds)
-
+    # Do not use _decode_time() here: a time field of INT64_MAX or
+    # INT64_MIN on its own is an ordinary interval value.  (Infinite
+    # intervals in PostgreSQL 17+ set all three fields to their extreme
+    # values and are not representable as timedelta anyway.)
+    microseconds = hton.unpack_int64(frb_read(buf, 8))
     days = hton.unpack_int32(frb_read(buf, 4))
     months = hton.unpack_int32(frb_read(buf, 4))
 
     if months < 0:
-        years = -<int32_t>(-months // 12)
-        months = -<int32_t>(-months % 12)
+        years = -(-<int64_t>months // 12)
+        months = -<int32_t>(-<int64_t>months % 12)
     else:
-        years = <int32_t>(months // 12)
-        months = <int32_t>(months % 12)
+        years = months // 12
+        months = months % 12
 
-    return datetime.timedelta(days=days + months * 30 + years * 365,
-                              seconds=seconds, microseconds=microseconds)
+    # Compute the number of days in 64-bit arithmetic so that large
+    # intervals raise OverflowError in timedelta() instead of
+    # silently wrapping around.
+    total_days = <int64_t>days + <int64_t>months * 30 + years * 365
+
+    if total_days > 999999999 or total_days < -999999999:
+        raise OverflowError(
+            'interval value out of range for datetime.timedelta: '
+            '{} days'.format(total_days))
+
+    return datetime.timedelta(
+        days=total_days,
+        seconds=microseconds // 1000000,
+        microseconds=microseconds % 1000000)
 
 
 cdef interval_decode_tuple(CodecContext settings, FRBuffer *buf):
